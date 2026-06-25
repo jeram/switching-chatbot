@@ -1,2 +1,6 @@
 .env
 data/session.json
+
+# This repo uses public/ as the web root. Override ~/.gitignore_global which ignores "public".
+!public/
+!public/**

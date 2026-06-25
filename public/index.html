@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Assignment 2 — Live Context Switching Chatbot</title>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+    <style>
+        :root {
+            color-scheme: light dark;
+            --bg: #0f172a;
+            --panel: #111827;
+            --border: #334155;
+            --text: #e2e8f0;
+            --muted: #94a3b8;
+            --accent: #38bdf8;
+            --accent-2: #22c55e;
+            --danger: #f87171;
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            font-family: Inter, system-ui, sans-serif;
+            background: linear-gradient(180deg, #020617, var(--bg));
+            color: var(--text);
+            min-height: 100vh;
+        }
+
+        .wrap {
+            max-width: 960px;
+            margin: 0 auto;
+            padding: 24px;
+        }
+
+        h1 {
+            margin: 0 0 8px;
+            font-size: 1.6rem;
+        }
+
+        .subtitle {
+            color: var(--muted);
+            margin-bottom: 20px;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: 1fr 1.4fr;
+            gap: 16px;
+        }
+
+        @media (max-width: 800px) {
+            .grid { grid-template-columns: 1fr; }
+        }
+
+        .card {
+            background: rgba(17, 24, 39, 0.9);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 16px;
+        }
+
+        .label {
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            color: var(--muted);
+            margin-bottom: 8px;
+        }
+
+        .context-box {
+            background: #0b1220;
+            border: 1px dashed var(--border);
+            border-radius: 10px;
+            padding: 12px;
+            min-height: 72px;
+            line-height: 1.5;
+        }
+
+        .tool-output {
+            margin-top: 12px;
+            padding: 10px 12px;
+            border-radius: 10px;
+            background: rgba(34, 197, 94, 0.12);
+            border: 1px solid rgba(34, 197, 94, 0.35);
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        }
+
+        .actions {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-top: 14px;
+        }
+
+        button {
+            border: 0;
+            border-radius: 10px;
+            padding: 10px 14px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        button.primary {
+            background: var(--accent);
+            color: #082f49;
+        }
+
+        button.secondary {
+            background: #1e293b;
+            color: var(--text);
+            border: 1px solid var(--border);
+        }
+
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .chat-log {
+            height: 420px;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            margin-bottom: 12px;
+            padding-right: 4px;
+        }
+
+        .bubble {
+            max-width: 85%;
+            padding: 10px 12px;
+            border-radius: 12px;
+            line-height: 1.45;
+            white-space: pre-wrap;
+        }
+
+        .bubble.user {
+            align-self: flex-end;
+            background: #1d4ed8;
+        }
+
+        .bubble.assistant {
+            align-self: flex-start;
+            background: #1e293b;
+            border: 1px solid var(--border);
+        }
+
+        .bubble .meta {
+            margin-top: 8px;
+            font-size: 0.8rem;
+            color: #86efac;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        }
+
+        .composer {
+            display: flex;
+            gap: 10px;
+        }
+
+        input[type="text"] {
+            flex: 1;
+            border-radius: 10px;
+            border: 1px solid var(--border);
+            background: #0b1220;
+            color: var(--text);
+            padding: 12px;
+        }
+
+        .stats {
+            margin-top: 10px;
+            color: var(--muted);
+            font-size: 0.9rem;
+        }
+
+        .error {
+            margin-top: 12px;
+            color: var(--danger);
+        }
+
+        .steps {
+            margin-top: 16px;
+            color: var(--muted);
+            font-size: 0.92rem;
+            line-height: 1.6;
+        }
+    </style>
+</head>
+<body>
+    <div id="app" class="wrap">
+        <h1>Live Context Switching Chatbot</h1>
+        <p class="subtitle">
+            One OpenAI Conversation session with persistent memory. Live context can switch without resetting history.
+        </p>
+
+        <div class="grid">
+            <section class="card">
+                <div class="label">Live context</div>
+                <div class="context-box">{{ state.context.text }}</div>
+
+                <div class="tool-output" v-if="lastToolOutput">
+                    Tool output: <strong>{{ lastToolOutput }}</strong>
+                </div>
+
+                <div class="actions">
+                    <button class="primary" @click="switchContext" :disabled="loading">
+                        Switch to {{ state.alternate_context.label }}
+                    </button>
+                    </button>
+                    <button class="secondary" @click="resetSession" :disabled="loading">
+                        Reset session
+                    </button>
+                </div>
+
+                <div class="stats">
+                    Messages in session: {{ state.message_count }}<br>
+                </div>
+            </section>
+
+            <section class="card">
+                <div class="label">Chat (single session)</div>
+                <div class="chat-log" ref="chatLog">
+                    <div
+                        v-for="(message, index) in state.messages"
+                        :key="index"
+                        class="bubble"
+                        :class="message.role"
+                    >
+                        {{ message.content }}
+                        <div class="meta" v-if="message.tool_output">
+                            {{ message.tool_output }}
+                        </div>
+                    </div>
+                </div>
+
+                <form class="composer" @submit.prevent="sendMessage">
+                    <input
+                        v-model="draft"
+                        type="text"
+                        placeholder="Ask about my favorite color or what color I love..."
+                        :disabled="loading"
+                    >
+                    <button class="primary" type="submit" :disabled="loading || !draft.trim()">
+                        Send
+                    </button>
+                </form>
+
+                <p class="error" v-if="error">{{ error }}</p>
+            </section>
+        </div>
+    </div>
+
+    <script>
+        const { createApp } = Vue;
+
+        createApp({
+            data() {
+                return {
+                    state: {
+                        context_key: 'color',
+                        context: { text: 'My favorite color is red.', label: 'Color context' },
+                        alternate_context: { label: 'Food context' },
+                        messages: [],
+                        message_count: 0,
+                        conversation_id: null,
+                    },
+                    draft: '',
+                    loading: false,
+                    error: '',
+                    lastToolOutput: null,
+                };
+            },
+            mounted() {
+                this.loadState();
+            },
+            methods: {
+                apiUrl(action) {
+                    return 'api.php?action=' + encodeURIComponent(action);
+                },
+                async parseJsonResponse(response) {
+                    const text = await response.text();
+                    const trimmed = text.trim();
+
+                    if (trimmed.charAt(0) === '<') {
+                        throw new Error(
+                            'API returned HTML instead of JSON. Open api.php?action=state in your browser to debug. ' +
+                            'Usually this means api.php is missing, PHP is not running, or files were not uploaded completely.'
+                        );
+                    }
+
+                    try {
+                        return JSON.parse(text);
+                    } catch (error) {
+                        throw new Error('Invalid JSON from API: ' + trimmed.slice(0, 160));
+                    }
+                },
+                async loadState() {
+                    this.error = '';
+
+                    try {
+                        const response = await fetch(this.apiUrl('state'));
+                        const data = await this.parseJsonResponse(response);
+
+                        if (!response.ok) {
+                            throw new Error(data.error || 'Failed to load session.');
+                        }
+
+                        this.state = data;
+                        this.syncLastToolOutput();
+                    } catch (error) {
+                        this.error = error.message;
+                    }
+                },
+                syncLastToolOutput() {
+                    const messages = this.state.messages || [];
+                    for (let i = messages.length - 1; i >= 0; i -= 1) {
+                        if (messages[i].tool_output) {
+                            this.lastToolOutput = messages[i].tool_output;
+                            return;
+                        }
+                    }
+                },
+                async switchContext() {
+                    this.loading = true;
+                    this.error = '';
+
+                    try {
+                        const response = await fetch(this.apiUrl('switch-context'), { method: 'POST' });
+                        const data = await this.parseJsonResponse(response);
+
+                        if (!response.ok) {
+                            throw new Error(data.error || 'Failed to switch context.');
+                        }
+
+                        this.state = data.state;
+                        this.$nextTick(this.scrollToBottom);
+                    } catch (error) {
+                        this.error = error.message;
+                    } finally {
+                        this.loading = false;
+                    }
+                },
+                async askDemoQuestion() {
+                    this.draft = 'What is my favorite color?';
+                    await this.sendMessage();
+                },
+                async askMemoryQuestion() {
+                    this.draft = 'What did I just ask you?';
+                    await this.sendMessage();
+                },
+                async sendMessage() {
+                    const message = this.draft.trim();
+                    if (!message || this.loading) {
+                        return;
+                    }
+
+                    this.loading = true;
+                    this.error = '';
+                    this.draft = '';
+
+                    try {
+                        const response = await fetch(this.apiUrl('chat'), {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ message }),
+                        });
+                        const data = await this.parseJsonResponse(response);
+
+                        if (!response.ok) {
+                            throw new Error(data.error || 'Chat request failed.');
+                        }
+
+                        this.state.messages = data.messages;
+                        this.state.message_count = data.message_count;
+                        this.state.context_key = data.context_key;
+                        this.state.context = data.context;
+                        this.state.conversation_id = data.conversation_id;
+                        this.lastToolOutput = data.tool_output;
+                        this.$nextTick(this.scrollToBottom);
+                    } catch (error) {
+                        this.error = error.message;
+                        this.draft = message;
+                    } finally {
+                        this.loading = false;
+                    }
+                },
+                async resetSession() {
+                    this.loading = true;
+                    this.error = '';
+
+                    try {
+                        const response = await fetch(this.apiUrl('reset'), { method: 'POST' });
+                        const data = await this.parseJsonResponse(response);
+
+                        if (!response.ok) {
+                            throw new Error(data.error || 'Failed to reset session.');
+                        }
+
+                        this.state = data.state;
+                        this.lastToolOutput = null;
+                    } catch (error) {
+                        this.error = error.message;
+                    } finally {
+                        this.loading = false;
+                    }
+                },
+                scrollToBottom() {
+                    const el = this.$refs.chatLog;
+                    if (el) {
+                        el.scrollTop = el.scrollHeight;
+                    }
+                },
+            },
+        }).mount('#app');
+    </script>
+</body>
+</html>
